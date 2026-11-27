@@ -1,5 +1,24 @@
-11-27 18:00:36.795  3237  3237 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color:cmd package 'uninstall' 'it.mareggio.quadrante''
-11-27 18:00:36.932  1991  6566 I PackageManager: pkg{it.mareggio.quadrante}, user{0}, caller{2000} flags{2}
-11-27 18:00:36.937  1991  2183 W PackageManager: Not removing non-existent package it.mareggio.quadrante
-11-27 18:04:45.634  3237  3237 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:pm grant it.mareggio.quadrante android.permission.BODY_SENSORS'
-11-27 18:05:53.709  3237  3237 I adbd    : adbd service requested 'shell,v2,TERM=xterm-256color,raw:pm grant it.mareggio.quadrante android.permission.BODY_SENSORS'
+name: Build Mareggio quadrante
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mareggio-apk
+          path: app/build/outputs/apk/debug/*.apk
