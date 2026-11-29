@@ -65,6 +65,7 @@ fun costruisciRiquadro(testo: String, titolo: String): ComplicationData =
 
 class SnapshotRiquadri(
     val tempo: Long,
+    val completo: Boolean,
     val temp: Double?,
     val codice: Int?,
     val ventoKn: Double?,
@@ -75,24 +76,33 @@ class SnapshotRiquadri(
     val tramonto: Long?,
     val lunaPerc: Int,
     val lunaSorge: Long?,
-    val lunaTramonta: Long?
+    val lunaTramonta: Long?,
+    val marea: Series?,
+    val onda: Series?,
+    val vento: Series?,
+    val pressione: Series?,
+    val lat: Double,
+    val lon: Double
 ) {
     companion object {
         private var ultimo: SnapshotRiquadri? = null
         private val mutex = Mutex()
 
+        // dati condivisi: 4 minuti se completi, 45 secondi se qualcosa e' mancato (riprova presto)
         suspend fun ottieni(ctx: Context): SnapshotRiquadri? = mutex.withLock {
             val u = ultimo
             val adesso = System.currentTimeMillis()
-            if (u != null && adesso - u.tempo < 4 * 60_000L) u
+            val validita = if (u != null && u.completo) 4 * 60_000L else 45_000L
+            if (u != null && adesso - u.tempo < validita) u
             else {
-                val n = carica(ctx)
+                val n = carica(ctx, u)
                 if (n != null) ultimo = n
                 n ?: u
             }
         }
 
-        private suspend fun carica(ctx: Context): SnapshotRiquadri? {
+        // se un dato manca in questo scaricamento, tengo l'ultimo valore noto
+        private suspend fun carica(ctx: Context, vecchio: SnapshotRiquadri?): SnapshotRiquadri? {
             val spot = posizioneRiquadri(ctx)
             val d = loadAll(spot)
             if (d.vuoto) return null
@@ -102,19 +112,30 @@ class SnapshotRiquadri(
             val mh = d.m?.optJSONObject("hourly")
             val daily = d.fd?.optJSONObject("daily")
             val ev = eventiLuna(inizioGiorno(adesso), spot.lat, spot.lng)
+            val serieMarea = series(mh, "sea_level_height_msl")
+            val serieOnda = series(mh, "wave_height")
+            val serieVento = series(fh, "wind_speed_10m")
+            val seriePress = series(fh, "pressure_msl")
             return SnapshotRiquadri(
                 tempo = adesso,
-                temp = cur.num("temperature_2m"),
-                codice = cur.num("weather_code")?.toInt(),
-                ventoKn = cur.num("wind_speed_10m") ?: at(series(fh, "wind_speed_10m"), adesso),
-                ventoDir = cur.num("wind_direction_10m") ?: nearest(series(fh, "wind_direction_10m"), adesso),
-                ondaM = at(series(mh, "wave_height"), adesso),
-                ondaDir = nearest(series(mh, "wave_direction"), adesso),
-                alba = parseTime(daily?.optJSONArray("sunrise")?.optString(0)),
-                tramonto = parseTime(daily?.optJSONArray("sunset")?.optString(0)),
+                completo = !d.incompleto,
+                temp = cur.num("temperature_2m") ?: vecchio?.temp,
+                codice = cur.num("weather_code")?.toInt() ?: vecchio?.codice,
+                ventoKn = cur.num("wind_speed_10m") ?: at(serieVento, adesso) ?: vecchio?.ventoKn,
+                ventoDir = cur.num("wind_direction_10m") ?: nearest(series(fh, "wind_direction_10m"), adesso) ?: vecchio?.ventoDir,
+                ondaM = at(serieOnda, adesso) ?: vecchio?.ondaM,
+                ondaDir = nearest(series(mh, "wave_direction"), adesso) ?: vecchio?.ondaDir,
+                alba = parseTime(daily?.optJSONArray("sunrise")?.optString(0)) ?: vecchio?.alba,
+                tramonto = parseTime(daily?.optJSONArray("sunset")?.optString(0)) ?: vecchio?.tramonto,
                 lunaPerc = (illuminazioneLuna(adesso) * 100).roundToInt(),
                 lunaSorge = ev.sorge,
-                lunaTramonta = ev.tramonta
+                lunaTramonta = ev.tramonta,
+                marea = serieMarea ?: vecchio?.marea,
+                onda = serieOnda ?: vecchio?.onda,
+                vento = serieVento ?: vecchio?.vento,
+                pressione = seriePress ?: vecchio?.pressione,
+                lat = spot.lat,
+                lon = spot.lng
             )
         }
     }
