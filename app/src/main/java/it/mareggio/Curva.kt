@@ -104,6 +104,25 @@ private fun cPesce(c: Canvas, cx: Float, cy: Float, s: Specie, col: Int) {
     c.restore()
 }
 
+// Alte e basse "pulite": se due estremi dello stesso tipo sono consecutivi (tratto piatto o dati
+// a passo orario) ne tiene uno solo: il piu' estremo, o il punto medio se i valori sono quasi uguali.
+fun estremiPuliti(marea: Series, da: Long, n: Int): List<Estremo> {
+    val out = ArrayList<Estremo>()
+    for (e in tideExtremes(marea, da, n)) {
+        val ult = out.lastOrNull()
+        if (ult != null && ult.alta == e.alta) {
+            val uguali = abs(e.v - ult.v) < 0.015
+            out[out.size - 1] = when {
+                uguali -> Estremo(e.alta, (ult.t + e.t) / 2, e.v)
+                e.alta && e.v > ult.v -> e
+                !e.alta && e.v < ult.v -> e
+                else -> ult
+            }
+        } else out.add(e)
+    }
+    return out
+}
+
 fun disegnaCurva(s: SnapshotRiquadri, w: Int, h: Int): Bitmap {
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
@@ -160,7 +179,7 @@ fun disegnaCurva(s: SnapshotRiquadri, w: Int, h: Int): Bitmap {
     c.drawPath(linea, cTratto(2.4f, C_CURVA))
 
     // alte e basse con orario
-    val estremi = tideExtremes(s.marea, inizio, 8).filter { it.t in inizio..fine }
+    val estremi = estremiPuliti(s.marea, inizio, 16).filter { it.t in inizio..fine }
     val xAlte = ArrayList<Float>()
     for (e in estremi) {
         val ex = x(e.t)
@@ -185,6 +204,7 @@ fun disegnaCurva(s: SnapshotRiquadri, w: Int, h: Int): Bitmap {
     // pesci: momento migliore per ciascuna specie, da adesso in poi
     val momenti = migliori(s.marea, s.onda, s.vento, s.pressione, s.lat, s.lon, ora, fine)
         .sortedBy { it.t }
+    val fxs = ArrayList<Float>()
     var ultimoX = -1000f
     for (mo in momenti) {
         var fx = x(mo.t)
@@ -193,8 +213,16 @@ fun disegnaCurva(s: SnapshotRiquadri, w: Int, h: Int): Bitmap {
         }
         if (fx - ultimoX < 28f) fx = ultimoX + 28f
         if (fx < xs + 6f) fx = xs + 6f
-        if (fx > xe - 6f) fx = xe - 6f
         ultimoX = fx
+        fxs.add(fx)
+    }
+    // se escono a destra, spingi tutti verso sinistra mantenendo la distanza
+    for (i in fxs.indices.reversed()) {
+        val maxOk = if (i == fxs.size - 1) xe - 6f else fxs[i + 1] - 28f
+        if (fxs[i] > maxOk) fxs[i] = maxOk
+    }
+    for ((i, mo) in momenti.withIndex()) {
+        val fx = fxs[i]
         val tt = inizio + ((fx - xs) / (xe - xs) * (fine - inizio)).toLong()
         val lv = at(s.marea, tt)
         val yc = if (lv != null) y(lv) else yBasso

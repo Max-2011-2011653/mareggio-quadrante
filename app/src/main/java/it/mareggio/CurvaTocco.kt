@@ -55,7 +55,7 @@ class CurvaTestoService : SuspendingComplicationDataSourceService() {
         if (request.complicationType != ComplicationType.SHORT_TEXT) return NoDataComplicationData()
         val s = SnapshotRiquadri.ottieni(this) ?: return costruisci("--:--", "MAREA")
         val ora = System.currentTimeMillis()
-        val prossimo = tideExtremes(s.marea, ora - 4 * H1, 8).firstOrNull { it.t > ora }
+        val prossimo = estremiPuliti(s.marea, ora - 4 * H1, 16).firstOrNull { it.t > ora }
             ?: return costruisci("--:--", "MAREA")
         return costruisci(hhmm(prossimo.t), if (prossimo.alta) "PROSSIMA ALTA" else "PROSSIMA BASSA")
     }
@@ -98,7 +98,7 @@ class CurvaActivity : Activity() {
         }
         val orari = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 15f
             gravity = Gravity.CENTER
             text = "Carico i dati..."
         }
@@ -145,10 +145,10 @@ class CurvaActivity : Activity() {
             immagine.setImageBitmap(bmp)
 
             val ora = System.currentTimeMillis()
-            val prossimi = tideExtremes(s.marea, ora - 4 * H1, 10).filter { it.t > ora }.take(4)
+            val prossimi = estremiPuliti(s.marea, ora - 4 * H1, 16).filter { it.t > ora }.take(4)
             val sb = SpannableStringBuilder()
             for ((i, e) in prossimi.withIndex()) {
-                if (i > 0) sb.append("   ")
+                if (i == 2) sb.append("\n") else if (i > 0) sb.append("     ")
                 val a = sb.length
                 sb.append(if (e.alta) "↑ " else "↓ ").append(hhmm(e.t))
                 val col = if (e.alta) "#FFB300" else "#00D8F0"
