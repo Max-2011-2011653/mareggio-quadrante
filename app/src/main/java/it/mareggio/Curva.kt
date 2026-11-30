@@ -106,7 +106,7 @@ private fun cPesce(c: Canvas, cx: Float, cy: Float, s: Specie, col: Int) {
 
 // Alte e basse "pulite": se due estremi dello stesso tipo sono consecutivi (tratto piatto o dati
 // a passo orario) ne tiene uno solo: il piu' estremo, o il punto medio se i valori sono quasi uguali.
-fun estremiPuliti(marea: Series, da: Long, n: Int): List<Estremo> {
+fun estremiPuliti(marea: Series?, da: Long, n: Int): List<Estremo> {
     val out = ArrayList<Estremo>()
     for (e in tideExtremes(marea, da, n)) {
         val ult = out.lastOrNull()
