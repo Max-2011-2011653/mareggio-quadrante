@@ -14,6 +14,9 @@ import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.NoDataComplicationData
 import androidx.wear.watchface.complications.data.PhotoImageComplicationData
 import androidx.wear.watchface.complications.data.PlainComplicationText
+import androidx.wear.watchface.complications.data.SmallImage
+import androidx.wear.watchface.complications.data.SmallImageComplicationData
+import androidx.wear.watchface.complications.data.SmallImageType
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
 import kotlin.math.abs
@@ -233,14 +236,25 @@ class CurvaService : SuspendingComplicationDataSourceService() {
             PlainComplicationText.Builder("Curva della marea").build()
         ).build()
 
-    override fun getPreviewData(type: ComplicationType): ComplicationData? {
-        if (type != ComplicationType.PHOTO_IMAGE) return null
-        return foto(anteprimaCurva(480, 139))
+    private fun piccola(b: Bitmap): ComplicationData =
+        SmallImageComplicationData.Builder(
+            SmallImage.Builder(Icon.createWithBitmap(b), SmallImageType.PHOTO).build(),
+            PlainComplicationText.Builder("Curva della marea").build()
+        ).build()
+
+    private fun crea(type: ComplicationType, b: Bitmap): ComplicationData? = when (type) {
+        ComplicationType.SMALL_IMAGE -> piccola(b)
+        ComplicationType.PHOTO_IMAGE -> foto(b)
+        else -> null
     }
 
+    override fun getPreviewData(type: ComplicationType): ComplicationData? =
+        crea(type, anteprimaCurva(480, 139))
+
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
-        if (request.complicationType != ComplicationType.PHOTO_IMAGE) return NoDataComplicationData()
+        val t = request.complicationType
+        if (t != ComplicationType.SMALL_IMAGE && t != ComplicationType.PHOTO_IMAGE) return NoDataComplicationData()
         val s = SnapshotRiquadri.ottieni(this) ?: return NoDataComplicationData()
-        return foto(disegnaCurva(s, 480, 139))
+        return crea(t, disegnaCurva(s, 480, 139)) ?: NoDataComplicationData()
     }
 }
