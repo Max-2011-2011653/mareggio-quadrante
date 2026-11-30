@@ -12,8 +12,8 @@ android {
         applicationId = "it.mareggio"
         minSdk = 30
         targetSdk = 34
-        versionCode = 7
-        versionName = "3.3.1"
+        versionCode = 8
+        versionName = "3.3.2"
     }
 
     signingConfigs {
