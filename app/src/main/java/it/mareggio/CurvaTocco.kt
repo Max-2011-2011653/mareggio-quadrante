@@ -6,6 +6,16 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.ViewGroup
+import android.widget.ScrollView
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
@@ -61,50 +71,72 @@ class CurvaTestoService : SuspendingComplicationDataSourceService() {
     }
 }
 
-class CurvaActivity : Activity() {
+class CurvaActivity : Activity(), SensorEventListener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var bussola: BussolaView
+    private lateinit var testoBussola: TextView
+    private var sensori: SensorManager? = null
+    private var sensoreRotta: Sensor? = null
+    private var declinazione = 0f
+    private var sx = 0.0
+    private var sy = 0.0
+    private var haRotta = false
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun sezione(colonna: LinearLayout, nome: String) {
+        val t = TextView(this)
+        t.text = nome
+        t.setTextColor(Color.parseColor("#8FA9B0"))
+        t.textSize = 13f
+        t.typeface = Typeface.DEFAULT_BOLD
+        t.gravity = Gravity.CENTER
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(16)
+        colonna.addView(t, lp)
+    }
+
+    private fun riga(colonna: LinearLayout, dimensione: Float): TextView {
+        val t = TextView(this)
+        t.setTextColor(Color.WHITE)
+        t.textSize = dimensione
+        t.gravity = Gravity.CENTER
+        colonna.addView(t, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        return t
+    }
+
+    private fun immagine(colonna: LinearLayout): ImageView {
+        val im = ImageView(this)
+        im.adjustViewBounds = true
+        im.scaleType = ImageView.ScaleType.FIT_CENTER
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(6)
+        lp.bottomMargin = dp(6)
+        colonna.addView(im, lp)
+        return im
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val radice = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0A1A22")) }
-        val colonna = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
-        radice.addView(
-            colonna,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
+        val scroll = ScrollView(this)
+        scroll.setBackgroundColor(Color.parseColor("#0A1A22"))
+        scroll.isVerticalScrollBarEnabled = false
+        val colonna = LinearLayout(this)
+        colonna.orientation = LinearLayout.VERTICAL
+        colonna.gravity = Gravity.CENTER_HORIZONTAL
+        colonna.setPadding(dp(14), dp(34), dp(14), dp(60))
+        scroll.addView(colonna, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val titolo = TextView(this).apply {
-            text = "MAREA"
-            setTextColor(Color.parseColor("#8FA9B0"))
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        }
-        val immagine = ImageView(this).apply {
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        val orari = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            gravity = Gravity.CENTER
-            text = "Carico i dati..."
-        }
-        val legenda = TextView(this).apply {
-            textSize = 12f
-            gravity = Gravity.CENTER
+        // marea
+        sezione(colonna, "MAREA")
+        val imgMarea = immagine(colonna)
+        val orari = riga(colonna, 15f)
+        orari.text = "Carico i dati..."
+        val legenda = riga(colonna, 12f)
+        run {
             val sb = SpannableStringBuilder()
             fun voce(nome: String, col: String) {
                 val a = sb.length
@@ -117,23 +149,38 @@ class CurvaActivity : Activity() {
             voce("serra", "#F472B6")
             sb.append("   ")
             voce("calamaro", "#FB923C")
-            text = sb
-            setTextColor(Color.parseColor("#B8D4E0"))
+            legenda.text = sb
+            legenda.setTextColor(Color.parseColor("#B8D4E0"))
         }
 
-        colonna.addView(titolo)
-        colonna.addView(
-            immagine,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(6); bottomMargin = dp(8) }
-        )
-        colonna.addView(orari)
-        colonna.addView(
-            legenda,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(6) }
-        )
-        setContentView(radice)
+        // pressione
+        sezione(colonna, "PRESSIONE - 24 ORE")
+        val imgPress = immagine(colonna)
+        val rigaPress = riga(colonna, 14f)
+        val rigaPress2 = riga(colonna, 13f)
+        rigaPress2.setTextColor(Color.parseColor("#B8D4E0"))
+
+        // onda
+        sezione(colonna, "ONDA - 24 ORE")
+        val imgOnda = immagine(colonna)
+        val rigaOnda = riga(colonna, 14f)
+        val rigaOnda2 = riga(colonna, 13f)
+        rigaOnda2.setTextColor(Color.parseColor("#B8D4E0"))
+
+        // bussola
+        sezione(colonna, "BUSSOLA")
+        bussola = BussolaView(this)
+        val lpB = LinearLayout.LayoutParams(dp(150), dp(150))
+        lpB.topMargin = dp(6)
+        lpB.bottomMargin = dp(6)
+        colonna.addView(bussola, lpB)
+        testoBussola = riga(colonna, 13f)
+        testoBussola.setTextColor(Color.parseColor("#B8D4E0"))
+
+        setContentView(scroll)
+
+        sensori = getSystemService(SENSOR_SERVICE) as SensorManager
+        sensoreRotta = sensori?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
 
         scope.launch {
             val s = withContext(Dispatchers.IO) { SnapshotRiquadri.ottieni(this@CurvaActivity) }
@@ -141,10 +188,11 @@ class CurvaActivity : Activity() {
                 orari.text = "Dati non disponibili"
                 return@launch
             }
-            val bmp = withContext(Dispatchers.Default) { disegnaCurva(s, 900, 260) }
-            immagine.setImageBitmap(bmp)
-
             val ora = System.currentTimeMillis()
+
+            // marea
+            val bmp = withContext(Dispatchers.Default) { disegnaCurva(s, 900, 260) }
+            imgMarea.setImageBitmap(bmp)
             val prossimi = estremiPuliti(s.marea, ora - 4 * H1, 16).filter { it.t > ora }.take(4)
             val sb = SpannableStringBuilder()
             for ((i, e) in prossimi.withIndex()) {
@@ -155,8 +203,110 @@ class CurvaActivity : Activity() {
                 sb.setSpan(ForegroundColorSpan(Color.parseColor(col)), a, sb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             orari.text = if (prossimi.isEmpty()) "marea n.d." else sb
+
+            // pressione
+            val bp = disegnaSerieMini(s.pressione, ora, 900, 240, Color.parseColor("#FFB300"), "hPa", 0, 6.0, false)
+            if (bp != null) imgPress.setImageBitmap(bp)
+            val p0 = at(s.pressione, ora)
+            val p3 = at(s.pressione, ora - 3 * H1)
+            val p12 = at(s.pressione, ora + 12 * H1)
+            if (p0 != null) {
+                var t = numIt(p0, 0) + " hPa"
+                if (p3 != null) {
+                    val d = p0 - p3
+                    val fr = if (d > 0.5) "↑" else if (d < -0.5) "↓" else "→"
+                    t += "   " + fr + " " + numIt(kotlin.math.abs(d), 1) + " in 3 h"
+                }
+                rigaPress.text = t
+            } else {
+                rigaPress.text = "pressione n.d."
+            }
+            rigaPress2.text = if (p12 != null) "fra 12 h: " + numIt(p12, 0) + " hPa" else ""
+
+            // onda
+            val bo = disegnaSerieMini(s.onda, ora, 900, 240, Color.parseColor("#00D8F0"), "m", 1, 0.5, true)
+            if (bo != null) imgOnda.setImageBitmap(bo)
+            val o0 = at(s.onda, ora)
+            rigaOnda.text = if (o0 != null) "ora " + numIt(o0, 1) + " m" else "onda n.d."
+            var maxV = -1.0
+            var maxT = ora
+            for (k in 0..48) {
+                val t = ora + k * H1 / 2
+                val v = at(s.onda, t) ?: continue
+                if (v > maxV) {
+                    maxV = v
+                    maxT = t
+                }
+            }
+            rigaOnda2.text = if (maxV >= 0) "max " + numIt(maxV, 1) + " m alle " + hhmm(maxT) else ""
+
+            // bussola
+            declinazione = GeomagneticField(s.lat.toFloat(), s.lon.toFloat(), 0f, System.currentTimeMillis()).declination
+            bussola.ventoDa = s.ventoDir
+            bussola.ondaDa = s.ondaDir
+            val sbb = SpannableStringBuilder()
+            val vd = s.ventoDir
+            if (vd != null) {
+                val a = sbb.length
+                sbb.append("vento da " + nomeDirezione(vd))
+                sbb.setSpan(ForegroundColorSpan(Color.parseColor("#9BE564")), a, sbb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val od = s.ondaDir
+            if (od != null) {
+                if (sbb.isNotEmpty()) sbb.append("   ")
+                val a = sbb.length
+                sbb.append("onda da " + nomeDirezione(od))
+                sbb.setSpan(ForegroundColorSpan(Color.parseColor("#00D8F0")), a, sbb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (sensoreRotta == null) {
+                if (sbb.isNotEmpty()) sbb.append("\n")
+                sbb.append("bussola non disponibile: nord in alto")
+            }
+            testoBussola.text = sbb
+            bussola.invalidate()
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        val sm = sensori
+        val se = sensoreRotta
+        if (sm != null && se != null) sm.registerListener(this, se, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    override fun onPause() {
+        sensori?.unregisterListener(this)
+        super.onPause()
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val r = FloatArray(9)
+        SensorManager.getRotationMatrixFromVector(r, event.values)
+        val r2 = FloatArray(9)
+        if (kotlin.math.abs(r[8]) < 0.5f) {
+            // orologio quasi verticale: ruota il sistema di riferimento
+            SensorManager.remapCoordinateSystem(r, SensorManager.AXIS_X, SensorManager.AXIS_Z, r2)
+        } else {
+            System.arraycopy(r, 0, r2, 0, 9)
+        }
+        val o = FloatArray(3)
+        SensorManager.getOrientation(r2, o)
+        val az = Math.toRadians(Math.toDegrees(o[0].toDouble()) + declinazione.toDouble())
+        if (!haRotta) {
+            sx = sin(az)
+            sy = cos(az)
+            haRotta = true
+        } else {
+            sx = 0.85 * sx + 0.15 * sin(az)
+            sy = 0.85 * sy + 0.15 * cos(az)
+        }
+        var gradi = Math.toDegrees(atan2(sx, sy))
+        if (gradi < 0) gradi += 360.0
+        bussola.rotta = gradi.toFloat()
+        bussola.invalidate()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun onDestroy() {
         scope.cancel()
