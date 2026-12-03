@@ -2,6 +2,7 @@ package it.mareggio
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.wear.watchface.complications.data.ComplicationData
@@ -9,9 +10,15 @@ import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.NoDataComplicationData
 import androidx.wear.watchface.complications.data.PlainComplicationText
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
 import com.google.android.gms.location.LocationServices
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,6 +32,7 @@ import kotlin.math.roundToInt
 
 // Riquadri dati per il quadrante: ogni servizio fornisce un testo e un sottotitolo.
 // I dati si scaricano una volta sola ogni 4 minuti e sono condivisi tra tutti i riquadri.
+// Se la rete non e' pronta (avvio/sblocco) si riprova da soli.
 
 private fun JSONObject?.num(key: String): Double? =
     if (this == null || isNull(key)) null else optDouble(key)
@@ -95,9 +103,60 @@ class SnapshotRiquadri(
             val validita = if (u != null && u.completo) 4 * 60_000L else 45_000L
             if (u != null && adesso - u.tempo < validita) u
             else {
-                val n = carica(ctx, u)
-                if (n != null) ultimo = n
+                // Subito dopo l'avvio o lo sblocco la rete puo' non essere pronta: se non c'e' ancora
+                // nessun dato, riprova qualche volta (massimo 18 secondi in tutto).
+                val n = withTimeoutOrNull(18_000L) {
+                    var r = carica(ctx, u)
+                    var i = 0
+                    while (r == null && u == null && i < ATTESE_MS.size) {
+                        delay(ATTESE_MS[i])
+                        r = carica(ctx, u)
+                        i++
+                    }
+                    r
+                }
+                if (n != null) {
+                    ultimo = n
+                    tentativiRiprova = 0
+                } else if (u == null) {
+                    programmaRiprova(ctx)
+                }
                 n ?: u
+            }
+        }
+
+        private val ATTESE_MS = longArrayOf(3_000L, 6_000L, 9_000L)
+        private val riprovaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private var riprovaInCorso = false
+        private var tentativiRiprova = 0
+
+        // Se i dati non arrivano, chiede ai riquadri di aggiornarsi di nuovo dopo 30 secondi
+        // (al massimo 6 volte; poi vale il normale aggiornamento ogni 5 minuti).
+        private fun programmaRiprova(ctx: Context) {
+            if (riprovaInCorso || tentativiRiprova >= 6) return
+            riprovaInCorso = true
+            tentativiRiprova++
+            val app = ctx.applicationContext
+            riprovaScope.launch {
+                delay(30_000L)
+                riprovaInCorso = false
+                val servizi = listOf<Class<*>>(
+                    MeteoService::class.java,
+                    SoleService::class.java,
+                    LunaService::class.java,
+                    LunaOrariService::class.java,
+                    VentoService::class.java,
+                    OndaService::class.java,
+                    CurvaTestoService::class.java
+                )
+                for (c in servizi) {
+                    try {
+                        ComplicationDataSourceUpdateRequester
+                            .create(app, ComponentName(app, c))
+                            .requestUpdateAll()
+                    } catch (e: Exception) {
+                    }
+                }
             }
         }
 
