@@ -167,6 +167,15 @@ class CurvaActivity : Activity(), SensorEventListener {
         val rigaOnda2 = riga(colonna, 13f)
         rigaOnda2.setTextColor(Color.parseColor("#B8D4E0"))
 
+        // indice di pesca
+        sezione(colonna, "INDICE DI PESCA - 24 ORE")
+        val imgIndice = immagine(colonna)
+        val rigaIndice = riga(colonna, 14f)
+        val rigaIndice2 = riga(colonna, 13f)
+        rigaIndice2.setTextColor(Color.parseColor("#B8D4E0"))
+        val rigaIndice3 = riga(colonna, 11f)
+        rigaIndice3.setTextColor(Color.parseColor("#8FA9B0"))
+
         // bussola
         sezione(colonna, "BUSSOLA")
         bussola = BussolaView(this)
@@ -239,6 +248,26 @@ class CurvaActivity : Activity(), SensorEventListener {
                 }
             }
             rigaOnda2.text = if (maxV >= 0) "max " + numIt(maxV, 1) + " m alle " + hhmm(maxT) else ""
+
+            // indice di pesca
+            val ser = withContext(Dispatchers.Default) {
+                calcolaIndice(s.marea, s.pressione, s.lat, s.lon, ora - 3 * H1, ora + 24 * H1)
+            }
+            imgIndice.setImageBitmap(disegnaIndice(ser, ora, 900, 240))
+            val vi = valoreIndice(ser, ora)
+            if (vi != null) {
+                val sbi = SpannableStringBuilder()
+                sbi.append("ora: ")
+                val ai = sbi.length
+                sbi.append(livelloIndice(vi) + " (" + numIt(vi, 0) + ")")
+                sbi.setSpan(ForegroundColorSpan(coloreLivello(vi)), ai, sbi.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                rigaIndice.text = sbi
+            } else {
+                rigaIndice.text = "indice n.d."
+            }
+            val pk = prossimoPicco(ser, ora)
+            rigaIndice2.text = if (pk != null) "prossimo picco alle " + hhmm(pk.t) + " (" + numIt(pk.valore, 0) + ")" else ""
+            rigaIndice3.text = "bande chiare: solunari (larga = maggiore, stretta = minore)"
 
             // bussola
             declinazione = GeomagneticField(s.lat.toFloat(), s.lon.toFloat(), 0f, System.currentTimeMillis()).declination
