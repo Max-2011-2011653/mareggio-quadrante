@@ -167,12 +167,11 @@ class CurvaActivity : Activity(), SensorEventListener {
         val rigaOnda2 = riga(colonna, 13f)
         rigaOnda2.setTextColor(Color.parseColor("#B8D4E0"))
 
-        // indice di pesca
+        // indice di pesca per specie
         sezione(colonna, "INDICE DI PESCA - 24 ORE")
         val imgIndice = immagine(colonna)
-        val rigaIndice = riga(colonna, 14f)
-        val rigaIndice2 = riga(colonna, 13f)
-        rigaIndice2.setTextColor(Color.parseColor("#B8D4E0"))
+        val rigaIndice = riga(colonna, 13f)
+        val righeSpecie = Array(3) { riga(colonna, 13f) }
         val rigaIndice3 = riga(colonna, 11f)
         rigaIndice3.setTextColor(Color.parseColor("#8FA9B0"))
 
@@ -249,24 +248,27 @@ class CurvaActivity : Activity(), SensorEventListener {
             }
             rigaOnda2.text = if (maxV >= 0) "max " + numIt(maxV, 1) + " m alle " + hhmm(maxT) else ""
 
-            // indice di pesca
+            // indice di pesca per specie
             val ser = withContext(Dispatchers.Default) {
-                calcolaIndice(s.marea, s.pressione, s.lat, s.lon, ora - 3 * H1, ora + 24 * H1)
+                calcolaIndice(s.marea, s.onda, s.vento, s.pressione, s.lat, s.lon, ora - 3 * H1, ora + 24 * H1)
             }
             imgIndice.setImageBitmap(disegnaIndice(ser, ora, 900, 240))
-            val vi = valoreIndice(ser, ora)
-            if (vi != null) {
-                val sbi = SpannableStringBuilder()
-                sbi.append("ora: ")
+            val sbi = SpannableStringBuilder("ora:  ")
+            for (k in 0..2) {
+                val vk = valoreIndice(ser, ora, k)
+                if (k > 0) sbi.append("  ")
                 val ai = sbi.length
-                sbi.append(livelloIndice(vi) + " (" + numIt(vi, 0) + ")")
-                sbi.setSpan(ForegroundColorSpan(coloreLivello(vi)), ai, sbi.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                rigaIndice.text = sbi
-            } else {
-                rigaIndice.text = "indice n.d."
+                sbi.append(NOMI_SPECIE[k] + " " + (if (vk != null) numIt(vk, 0) else "-"))
+                sbi.setSpan(ForegroundColorSpan(coloreSpecie(k)), ai, sbi.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val pk = prossimoPicco(ser, ora, k)
+                righeSpecie[k].setTextColor(coloreSpecie(k))
+                righeSpecie[k].text = if (pk != null) {
+                    NOMI_SPECIE[k] + ": picco alle " + hhmm(pk.t) + " (" + numIt(pk.valore, 0) + ")"
+                } else {
+                    NOMI_SPECIE[k] + ": n.d."
+                }
             }
-            val pk = prossimoPicco(ser, ora)
-            rigaIndice2.text = if (pk != null) "prossimo picco alle " + hhmm(pk.t) + " (" + numIt(pk.valore, 0) + ")" else ""
+            rigaIndice.text = sbi
             rigaIndice3.text = "bande chiare: solunari (larga = maggiore, stretta = minore)"
 
             // bussola
