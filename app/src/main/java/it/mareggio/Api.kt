@@ -1,5 +1,6 @@
 package it.mareggio
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -18,10 +19,37 @@ class Data(
     val m: JSONObject?,   // marino orario
     val fd: JSONObject?,  // meteo giornaliero
     val md: JSONObject?,  // marino giornaliero
-    val now: Long
+    val now: Long,
+    val daCache: Boolean = false   // almeno un dato viene dalla copia salvata (rete non pronta)
 ) {
     val vuoto: Boolean get() = f == null && m == null
-    val incompleto: Boolean get() = f == null || m == null || fd == null || md == null
+    val incompleto: Boolean get() = daCache || f == null || m == null || fd == null || md == null
+}
+
+// Copia su disco dell'ultimo scaricamento riuscito: all'avvio dell'orologio la rete puo' metterci
+// minuti, intanto si mostrano i valori salvati (validi per qualche ora).
+private const val PREF_CACHE = "cache_dati"
+private const val CACHE_MAX_MS = 12 * 3_600_000L
+
+private fun salvaCache(ctx: Context, chiave: String, j: JSONObject) {
+    try {
+        ctx.applicationContext.getSharedPreferences(PREF_CACHE, Context.MODE_PRIVATE).edit()
+            .putString(chiave, j.toString())
+            .putLong(chiave + "_t", System.currentTimeMillis())
+            .apply()
+    } catch (e: Exception) {
+    }
+}
+
+private fun leggiCache(ctx: Context, chiave: String): JSONObject? {
+    return try {
+        val p = ctx.applicationContext.getSharedPreferences(PREF_CACHE, Context.MODE_PRIVATE)
+        val t = p.getLong(chiave + "_t", 0L)
+        val txt = p.getString(chiave, null)
+        if (txt == null || System.currentTimeMillis() - t > CACHE_MAX_MS) null else JSONObject(txt)
+    } catch (e: Exception) {
+        null
+    }
 }
 
 private fun getJson(url: String): JSONObject? {
@@ -36,7 +64,7 @@ private fun getJson(url: String): JSONObject? {
     }
 }
 
-suspend fun loadAll(s: Spot): Data = withContext(Dispatchers.IO) {
+suspend fun loadAll(s: Spot, ctx: Context? = null): Data = withContext(Dispatchers.IO) {
     val pos = "latitude=${s.lat}&longitude=${s.lng}&timezone=auto&wind_speed_unit=kn"
     val fw = "https://api.open-meteo.com/v1/forecast?$pos"
     val mw = "https://marine-api.open-meteo.com/v1/marine?latitude=${s.lat}&longitude=${s.lng}&timezone=auto"
@@ -57,6 +85,21 @@ suspend fun loadAll(s: Spot): Data = withContext(Dispatchers.IO) {
             )
         }
         val md = async { getJson("$mw&daily=wave_height_max&forecast_days=7") }
-        Data(f.await(), m.await(), fd.await(), md.await(), System.currentTimeMillis())
+        var daCache = false
+        fun scegli(chiave: String, nuovo: JSONObject?): JSONObject? {
+            if (ctx == null) return nuovo
+            if (nuovo != null) {
+                salvaCache(ctx, chiave, nuovo)
+                return nuovo
+            }
+            val vecchio = leggiCache(ctx, chiave)
+            if (vecchio != null) daCache = true
+            return vecchio
+        }
+        val rf = scegli("f", f.await())
+        val rm = scegli("m", m.await())
+        val rfd = scegli("fd", fd.await())
+        val rmd = scegli("md", md.await())
+        Data(rf, rm, rfd, rmd, System.currentTimeMillis(), daCache)
     }
 }

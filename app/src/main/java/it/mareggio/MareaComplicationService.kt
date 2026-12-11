@@ -26,7 +26,7 @@ class MareaComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         if (request.complicationType != ComplicationType.SHORT_TEXT) return NoDataComplicationData()
         val spot = posizione()
-        val d = loadAll(spot)
+        val d = loadAll(spot, this)
         if (d.vuoto) return NoDataComplicationData()
         val mh = d.m?.optJSONObject("hourly")
         val marea = series(mh, "sea_level_height_msl") ?: return NoDataComplicationData()

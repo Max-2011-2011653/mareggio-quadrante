@@ -2,9 +2,17 @@ package it.mareggio
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.NoDataComplicationData
@@ -121,8 +129,26 @@ class SnapshotRiquadri(
                 } else if (u == null) {
                     programmaRiprova(ctx)
                 }
-                n ?: u
+                val risultato = n ?: u
+                // dati mancanti o presi dalla copia salvata: il sistema ci richiama appena c'e' rete
+                if (risultato == null || !risultato.completo) {
+                    if (tentativiJob < 8) {
+                        tentativiJob++
+                        pianificaRiprovaRete(ctx)
+                    }
+                } else {
+                    tentativiJob = 0
+                }
+                risultato
             }
+        }
+
+        private var tentativiJob = 0
+
+        // posizione dell'ultimo scaricamento (o Bari) per i calcoli che non richiedono la rete
+        fun posizioneNota(): Spot {
+            val u = ultimo
+            return if (u != null) Spot("GPS", u.lat, u.lon) else SPOT_FISSO
         }
 
         private val ATTESE_MS = longArrayOf(3_000L, 6_000L, 9_000L)
@@ -140,30 +166,14 @@ class SnapshotRiquadri(
             riprovaScope.launch {
                 delay(30_000L)
                 riprovaInCorso = false
-                val servizi = listOf<Class<*>>(
-                    MeteoService::class.java,
-                    SoleService::class.java,
-                    LunaService::class.java,
-                    LunaOrariService::class.java,
-                    VentoService::class.java,
-                    OndaService::class.java,
-                    CurvaTestoService::class.java
-                )
-                for (c in servizi) {
-                    try {
-                        ComplicationDataSourceUpdateRequester
-                            .create(app, ComponentName(app, c))
-                            .requestUpdateAll()
-                    } catch (e: Exception) {
-                    }
-                }
+                aggiornaTuttiIRiquadri(app)
             }
         }
 
         // se un dato manca in questo scaricamento, tengo l'ultimo valore noto
         private suspend fun carica(ctx: Context, vecchio: SnapshotRiquadri?): SnapshotRiquadri? {
             val spot = posizioneRiquadri(ctx)
-            val d = loadAll(spot)
+            val d = loadAll(spot, ctx)
             if (d.vuoto) return null
             val adesso = System.currentTimeMillis()
             val cur = d.f?.optJSONObject("current")
@@ -233,6 +243,51 @@ private suspend fun posizioneRiquadri(ctx: Context): Spot {
     return SPOT_FISSO
 }
 
+val SERVIZI_RIQUADRI: List<Class<*>> = listOf(
+    MeteoService::class.java,
+    SoleService::class.java,
+    LunaService::class.java,
+    LunaOrariService::class.java,
+    VentoService::class.java,
+    OndaService::class.java,
+    CurvaTestoService::class.java,
+    QuotaService::class.java
+)
+
+fun aggiornaTuttiIRiquadri(app: Context) {
+    for (c in SERVIZI_RIQUADRI) {
+        try {
+            ComplicationDataSourceUpdateRequester
+                .create(app, ComponentName(app, c))
+                .requestUpdateAll()
+        } catch (e: Exception) {
+        }
+    }
+}
+
+// Chiede al sistema di svegliare l'app appena c'e' una rete, anche se il processo e' stato chiuso.
+fun pianificaRiprovaRete(ctx: Context) {
+    try {
+        val js = ctx.applicationContext.getSystemService(JobScheduler::class.java) ?: return
+        val info = JobInfo.Builder(4711, ComponentName(ctx.applicationContext, RiprovaJob::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setMinimumLatency(15_000L)
+            .setOverrideDeadline(10 * 60_000L)
+            .build()
+        js.schedule(info)
+    } catch (e: Exception) {
+    }
+}
+
+class RiprovaJob : JobService() {
+    override fun onStartJob(params: JobParameters?): Boolean {
+        aggiornaTuttiIRiquadri(applicationContext)
+        return false
+    }
+
+    override fun onStopJob(params: JobParameters?): Boolean = false
+}
+
 abstract class RiquadroBase : SuspendingComplicationDataSourceService() {
     protected abstract fun anteprima(): Pair<String, String>
     protected abstract fun valori(s: SnapshotRiquadri): Pair<String, String>?
@@ -282,13 +337,67 @@ class SoleService : RiquadroBase() {
 }
 
 class LunaService : RiquadroBase() {
+    // si calcola da solo, non serve la rete
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+        if (request.complicationType != ComplicationType.SHORT_TEXT) return NoDataComplicationData()
+        val perc = (illuminazioneLuna(System.currentTimeMillis()) * 100).roundToInt()
+        return costruisciRiquadro(perc.toString() + "%", "LUNA")
+    }
+
     override fun anteprima(): Pair<String, String> = Pair("62%", "LUNA")
     override fun valori(s: SnapshotRiquadri): Pair<String, String>? =
         Pair(s.lunaPerc.toString() + "%", "LUNA")
 }
 
 class LunaOrariService : RiquadroBase() {
+    // si calcola da solo, non serve la rete
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+        if (request.complicationType != ComplicationType.SHORT_TEXT) return NoDataComplicationData()
+        val sp = SnapshotRiquadri.posizioneNota()
+        val ev = eventiLuna(inizioGiorno(System.currentTimeMillis()), sp.lat, sp.lng)
+        return costruisciRiquadro("\u2191" + ora(ev.sorge), "\u2193" + ora(ev.tramonta))
+    }
+
     override fun anteprima(): Pair<String, String> = Pair("\u219119:42", "\u219309:15")
     override fun valori(s: SnapshotRiquadri): Pair<String, String>? =
         Pair("\u2191" + ora(s.lunaSorge), "\u2193" + ora(s.lunaTramonta))
+}
+
+
+// Quota dal barometro: si usa la pressione al livello del mare del meteo come riferimento.
+class QuotaService : SuspendingComplicationDataSourceService() {
+    override fun getPreviewData(type: ComplicationType): ComplicationData? {
+        if (type != ComplicationType.SHORT_TEXT) return null
+        return costruisciRiquadro("12 m", "QUOTA")
+    }
+
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+        if (request.complicationType != ComplicationType.SHORT_TEXT) return NoDataComplicationData()
+        val p = leggiPressione(this) ?: return NoDataComplicationData()
+        val s = SnapshotRiquadri.ottieni(this)
+        val p0 = s?.let { at(it.pressione, System.currentTimeMillis()) } ?: 1013.25
+        val q = SensorManager.getAltitude(p0.toFloat(), p).roundToInt()
+        return costruisciRiquadro(q.toString() + " m", "QUOTA")
+    }
+
+    private suspend fun leggiPressione(ctx: Context): Float? = withTimeoutOrNull(4_000L) {
+        suspendCancellableCoroutine<Float?> { c ->
+            val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val sensore = sm?.getDefaultSensor(Sensor.TYPE_PRESSURE)
+            if (sm == null || sensore == null) {
+                c.resume(null)
+            } else {
+                val l = object : SensorEventListener {
+                    override fun onSensorChanged(e: SensorEvent) {
+                        sm.unregisterListener(this)
+                        if (c.isActive) c.resume(e.values[0])
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                }
+                sm.registerListener(l, sensore, SensorManager.SENSOR_DELAY_NORMAL)
+                c.invokeOnCancellation { sm.unregisterListener(l) }
+            }
+        }
+    }
 }
